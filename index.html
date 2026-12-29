@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Escalera de liquidación</title>
+<meta name="claude:search" content="Calculadora de precios de liquidación para futuros perpetuos en margen aislado con 2, 3 o 4 entradas limit escalonadas, en long o short. Se introducen precio, margen, apalancamiento y porcentajes, y muestra precio, cantidad, precio medio y liquidación de cada entrada.">
+<style>
+:root{--bg:#eef2f3;--card:#fff;--ink:#132a33;--mut:#566b73;--line:#c9d6da;--acc:#0b6e78;--on:#fff;--bad:#b3261e;box-sizing:border-box;color-scheme:light;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1c21;--card:#172a31;--ink:#e7f0f2;--mut:#9db3ba;--line:#2f464f;--acc:#5cc8d1;--on:#06262a;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1c21;--card:#172a31;--ink:#e7f0f2;--mut:#9db3ba;--line:#2f464f;--acc:#5cc8d1;--on:#06262a;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 14px}h1{margin:0 0 14px;font-size:1.6rem}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+label{display:block;font-size:.85rem;color:var(--mut)}
+input{width:100%;padding:9px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+button{font:inherit;padding:8px 18px;border:1px solid var(--acc);background:none;color:var(--ink);border-radius:6px;cursor:pointer}
+button[aria-pressed="true"]{background:var(--acc);color:var(--on)}
+.row{display:grid;grid-template-columns:5.5em 1fr 1fr;gap:10px;align-items:end;margin-top:8px}
+.big{margin:18px 0 8px;font-size:2rem;font-weight:700;font-variant-numeric:tabular-nums}
+.w{overflow-x:auto;background:var(--card);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right}th{font-size:.8rem;color:var(--mut)}
+td.l{font-weight:700;color:var(--acc)}.bad{color:var(--bad);font-weight:600}p{color:var(--mut);font-size:.85rem}
+</style></head><body><main>
+<h1>Escalera de liquidación</h1>
+<div class="seg" id="dir"><button data-v="1">Long</button><button data-v="-1">Short</button></div>
+<div class="seg" id="num"><button data-v="2">2 entradas</button><button data-v="3">3 entradas</button><button data-v="4">4 entradas</button></div>
+<div class="g">
+<label>Precio de la 1.ª entrada<input id="price" value="100" inputmode="decimal"></label>
+<label>Margen total ($)<input id="margin" value="100" inputmode="decimal"></label>
+<label>Apalancamiento (x)<input id="lev" value="10" inputmode="decimal"></label>
+<label>Apalancamiento máx. del activo (Hyperliquid)<input id="max" value="50" inputmode="decimal"></label>
+<label>Margen de mantenimiento manual (%)<input id="mmr" placeholder="vacío = usa el máximo" inputmode="decimal"></label>
+<label>Comisión de liquidación (%)<input id="fee" value="0" inputmode="decimal"></label>
+<label>Colchón sobre la liquidación (%)<input id="buf" value="2" inputmode="decimal"></label>
+</div>
+<div id="rows"></div>
+<div id="out" aria-live="polite"></div>
+<p>Margen aislado. El precio manual es opcional y sustituye al propuesto. Resultados orientativos: no incluyen funding, deslizamiento ni tramos de margen para posiciones grandes. Ningún colchón garantiza que la siguiente orden entre antes de una liquidación. Comprueba el precio real en tu DEX.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const DEF={2:[40,60],3:[25,35,40],4:[15,20,30,35]};
+let S={dir:1,num:3,pct:JSON.parse(JSON.stringify(DEF)),man:['','','',''],v:{}};
+try{Object.assign(S,JSON.parse(localStorage.getItem('esc'))||{})}catch(e){}
+const ids=['price','margin','lev','max','mmr','fee','buf'];
+ids.forEach(i=>{if(i in S.v)$(i).value=S.v[i];$(i).oninput=calc});
+const n=s=>{s=String(s).trim().replace(',','.');return s===''?NaN:Number(s)};
+const f=(x,d=6)=>x.toLocaleString('es-ES',{minimumFractionDigits:2,maximumFractionDigits:d});
+function seg(id,key){[...$(id).children].forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.v===S[key]);b.onclick=()=>{S[key]=+b.dataset.v;draw()}})}
+function draw(){
+ seg('dir','dir');seg('num','num');
+ $('rows').innerHTML=S.pct[S.num].map((p,i)=>`<div class="row"><b>Entrada ${i+1}</b><label>% del margen<input data-p="${i}" inputmode="decimal"></label>${i?`<label>Precio manual<input data-m="${i}" inputmode="decimal" placeholder="opcional"></label>`:''}</div>`).join('');
+ $('rows').querySelectorAll('input').forEach(e=>{const p=e.dataset.p;e.value=p!==undefined?S.pct[S.num][p]:S.man[e.dataset.m];e.oninput=()=>{if(p!==undefined)S.pct[S.num][p]=e.value;else S.man[e.dataset.m]=e.value;calc()}});
+ calc();
+}
+function calc(){
+ ids.forEach(i=>S.v[i]=$(i).value);
+ try{localStorage.setItem('esc',JSON.stringify(S))}catch(e){}
+ const [P,M,L,X,MM,FE,B]=ids.map(i=>n($(i).value)),s=S.dir,pc=S.pct[S.num].map(n);
+ const m=(Number.isNaN(MM)?1/(2*X):MM/100)+(FE||0)/100;
+ let err='';
+ if(!(P>0&&M>0&&L>=1&&B>=0&&m>0))err='Faltan datos o hay un valor no válido.';
+ else if(!pc.every(x=>x>0)||Math.abs(pc.reduce((a,b)=>a+b,0)-100)>.01)err='Los porcentajes deben ser positivos y sumar 100 %.';
+ else if(X>0&&L>X)err='El apalancamiento supera el máximo del activo.';
+ else if(1/L<=m)err='Apalancamiento demasiado alto: liquidación inmediata.';
+ if(err){$('out').innerHTML=`<p class="bad">${err}</p>`;return}
+ let N=0,Q=0,liq,prev,html='',warn='';
+ pc.forEach((p,i)=>{
+  const mg=M*p/100,man=n(S.man[i]);
+  const px=i===0?P:(man>0?man:liq*(1+s*B/100));
+  let st='OK';
+  if(i&&s*(px-liq)<=0)st='Te liquidan antes';
+  else if(i&&s*(prev-px)<=0)st='No promedia: reduce el colchón';
+  if(st!=='OK')warn=`Revisa la entrada ${i+1}: ${st.toLowerCase()}. Las cifras desde esa fila no valen.`;
+  const q=mg*L/px;N+=mg*L;Q+=q;const avg=N/Q;
+  liq=avg*(1-s/L)/(1-s*m);prev=px;
+  html+=`<tr><td>${i+1} (${f(p,2)} %)</td><td>${f(mg,2)}</td><td>${f(px)}</td><td>${f(q)}</td><td>${f(avg)}</td><td class="l">${f(liq)}</td><td class="${st==='OK'?'':'bad'}">${st}</td></tr>`;
+ });
+ $('out').innerHTML=(warn?`<p class="bad">${warn}</p>`:`<div class="big">Liquidación final: ${f(liq)}</div><p>${f((liq/P-1)*100,2)} % desde la 1.ª entrada. Pérdida máxima: ${f(M,2)} $ de margen más costes.</p>`)+`<div class="w"><table><tr><th>Entrada</th><th>Margen $</th><th>Precio limit</th><th>Cantidad</th><th>Precio medio</th><th>Liquidación</th><th>Estado</th></tr>${html}</table></div>`;
+}
+draw();
+</script></body></html>
